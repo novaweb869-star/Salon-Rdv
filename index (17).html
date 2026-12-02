@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#7b2cbf">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>RDV Salon</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,sans-serif;background:#f6f3fa;color:#241833}
+header{background:#7b2cbf;color:#fff;padding:14px 16px;display:flex;justify-content:space-between;align-items:center}
+header button{background:none;border:1px solid #fff8;color:#fff;border-radius:8px;padding:6px 10px}
+main{max-width:520px;margin:auto;padding:16px}
+.card{background:#fff;border-radius:14px;padding:16px;margin-bottom:12px;box-shadow:0 1px 4px #0001}
+h2{margin:0 0 10px;font-size:19px}
+input,select{width:100%;padding:12px;margin:6px 0;border:1px solid #d6cce4;border-radius:10px;font-size:16px;font-family:inherit}
+.p{display:block;width:100%;text-align:center;text-decoration:none;background:#7b2cbf;color:#fff;border:0;border-radius:10px;padding:13px;font-size:16px;font-weight:600;margin-top:8px}
+.s{background:#efe6f8;color:#7b2cbf;border:0;border-radius:8px;padding:8px 10px;font-size:14px;margin:2px;text-decoration:none;display:inline-block}
+.g{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:8px 0}
+.g button{padding:10px 0;border:1px solid #d6cce4;background:#fff;border-radius:8px;font-size:15px}
+.g button.on{background:#7b2cbf;color:#fff;border-color:#7b2cbf}
+.g button:disabled{background:#eee;color:#aaa}
+.muted{color:#7a6c8c;font-size:14px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid #f0eaf6}
+.tag{font-size:12px;padding:2px 8px;border-radius:10px;background:#efe6f8}
+.tag.ok{background:#dff5e6;color:#1a7a3c}.tag.no{background:#fdecea;color:#c0392b}
+.two{display:flex;gap:8px}
+#inst{display:none;background:#fff;border-bottom:1px solid #e6dcf2;padding:10px 16px;text-align:center}
+#inst button{background:#7b2cbf;color:#fff;border:0;border-radius:10px;padding:10px 16px;font-size:15px;font-weight:600}
+</style>
+</head>
+<body>
+<header><b id="ttl">💈 RDV Salon</b><button id="out" style="display:none" onclick="logout()">Sortir</button></header>
+<div id="inst"><button onclick="installApp()">📲 Installer l’application</button></div>
+<main id="app">Chargement…</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.58.0/dist/umd/supabase.min.js"></script>
+<script>
+// ⚠️ REMPLACE par tes infos (Supabase > Project Settings > API)
+const SUPABASE_URL = "https://zydrwdqawftwrkamegcf.supabase.co";
+const SUPABASE_KEY = "sb_publishable_v_wQ9zMSVT6iTGppgoJD0g_pp6W23BN";
+// 💰 Abonnement : modifie ces 2 lignes si besoin
+const PRIX = 2000;            // FCFA par mois
+const MOMO = "2290154727450"; // numéro où les coiffeurs t'envoient le paiement (avec indicatif, sans +)
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const $ = id => document.getElementById(id);
+const app = h => $("app").innerHTML = h;
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const today = () => new Date().toLocaleDateString("sv");
+const slug = new URLSearchParams(location.search).get("s");
+let salon = null, me = null, pick = null;
+
+/* =============== PAGE CLIENT (lien ?s=nom-du-salon) =============== */
+async function publicView() {
+  const { data: s } = await sb.from("salons").select("*").eq("slug", slug).maybeSingle();
+  if (!s) return app('<div class="card">Salon introuvable.</div>');
+  salon = s; $("ttl").textContent = "💈 " + s.name; setManifest(s.name);
+  const fin = [s.trial_until, s.paid_until].filter(Boolean).sort().pop();
+  if (fin && fin < today()) return app(`<div class="card"><h2>Réservation indisponible</h2><p class="muted">Ce salon n’accepte pas les réservations en ligne pour le moment. Contacte-le directement.</p><a class="p" href="https://wa.me/${s.whatsapp}">Écrire au salon sur WhatsApp</a></div>`);
+  const { data: sv } = await sb.from("services").select("*").eq("salon_id", s.id).order("id");
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem("rdv_list_" + slug) || "[]").filter(x => x.d >= today()); } catch (e) {}
+  const mineHtml = list.length ? `<div class="card"><h2>📋 Mes rendez-vous</h2>${list.map(x => `<div class="row"><div><b>${esc(x.sv)}</b><br><span class="muted">${esc(x.d)} à ${esc(x.t)}</span></div><span id="st-${esc(x.code)}" class="tag">⏳ En attente</span></div>`).join("")}<p class="muted">Le statut se met à jour tout seul.</p></div>` : "";
+  app(`${mineHtml}<div class="card"><h2>Prendre rendez-vous</h2>
+  <select id="sv">${(sv||[]).map(x => `<option value="${esc(x.name)}">${esc(x.name)} — ${x.price} FCFA</option>`).join("") || "<option value=''>Aucun service</option>"}</select>
+  <input id="dy" type="date" min="${today()}" onchange="loadSlots()">
+  <div id="sl" class="muted">Choisis une date</div>
+  <input id="nm" placeholder="Ton nom"><input id="ph" type="tel" placeholder="Ton numéro WhatsApp">
+  <button class="p" onclick="book()">Réserver</button></div>`);
+  clearInterval(window.poll);
+  list.forEach(x => loadSt(x.code));
+  window.poll = setInterval(() => list.forEach(x => loadSt(x.code)), 15000);
+}
+async function loadSt(code) {
+  const { data } = await sb.rpc("booking_status", { p_code: code });
+  const el = $("st-" + code); if (!el || !data) return;
+  el.className = "tag " + (data === "confirmé" ? "ok" : data === "annulé" ? "no" : "");
+  el.textContent = data === "confirmé" ? "✅ Confirmé" : data === "annulé" ? "❌ Annulé" : "⏳ En attente";
+}
+async function loadSlots() {
+  pick = null; const d = $("dy").value; if (!d) return;
+  if (salon.closed_days.includes(new Date(d + "T12:00").getDay())) return $("sl").innerHTML = "Le salon est fermé ce jour-là.";
+  const { data } = await sb.rpc("taken_slots", { p_salon: salon.id, p_day: d });
+  const taken = (data||[]).map(x => x.slot), now = new Date();
+  let h = "";
+  for (let i = salon.open_hour; i < salon.close_hour; i++) {
+    const t = String(i).padStart(2, "0") + ":00";
+    const past = d === today() && i <= now.getHours();
+    h += `<button ${taken.includes(t) || past ? "disabled" : ""} onclick="choose('${t}',this)">${t}</button>`;
+  }
+  $("sl").innerHTML = `<div class="g">${h}</div>`;
+}
+function choose(t, el) { pick = t; document.querySelectorAll(".g button").forEach(b => b.classList.remove("on")); el.classList.add("on"); }
+async function book() {
+  const d = $("dy").value, n = $("nm").value.trim(), p = $("ph").value.trim(), sv = $("sv").value;
+  if (!d || !pick || !n || !p || !sv) return alert("Remplis tout et choisis une heure.");
+  const code = crypto.randomUUID();
+  const { error } = await sb.from("bookings").insert({ salon_id: salon.id, service_name: sv, client_name: n, client_phone: p, day: d, time: pick, code });
+  if (error) return alert(error.code === "23505" ? "Cette heure vient d’être prise, choisis-en une autre." : error.message);
+  try { const L = JSON.parse(localStorage.getItem("rdv_list_" + slug) || "[]"); L.push({ sv, d, t: pick, code }); localStorage.setItem("rdv_list_" + slug, JSON.stringify(L)); } catch (e) {}
+  const msg = encodeURIComponent(`Bonjour, c’est ${n}. J’ai réservé : ${sv} le ${d} à ${pick}.`);
+  app(`<div class="card"><h2>✅ Demande envoyée !</h2><p>${esc(sv)}<br><b>${d} à ${pick}</b></p>
+  <p class="muted">Le salon va confirmer ton rendez-vous.</p>
+  <a class="p" href="https://wa.me/${salon.whatsapp}?text=${msg}">Prévenir le salon sur WhatsApp</a>
+  <button class="p" style="background:#efe6f8;color:#7b2cbf" onclick="publicView()">Voir mes rendez-vous</button></div>`);
+}
+
+/* =============== ESPACE PATRON =============== */
+async function ownerInit() {
+  const { data } = await sb.auth.getSession(); me = data.session?.user || null;
+  if (!me) return authView();
+  $("out").style.display = "block";
+  const { data: list, error } = await sb.from("salons").select("*").eq("owner", me.id).order("id").limit(1);
+  if (error) alert("Erreur : " + error.message);
+  salon = list && list[0]; salon ? dash() : createView();
+}
+function authView(signup = false) {
+  app(`<div class="card"><h2>${signup ? "Créer mon compte patron" : "Connexion patron"}</h2>
+  <input id="em" type="email" placeholder="Email"><input id="pw" type="password" placeholder="Mot de passe (6 caractères min.)">
+  <button class="p" onclick="auth(${signup})">${signup ? "S’inscrire" : "Se connecter"}</button>
+  <p class="muted" style="text-align:center" onclick="authView(${!signup})">${signup ? "J’ai déjà un compte" : "Pas de compte ? Inscris-toi"}</p></div>`);
+}
+async function auth(signup) {
+  const c = { email: $("em").value.trim(), password: $("pw").value };
+  const r = signup ? await sb.auth.signUp(c) : await sb.auth.signInWithPassword(c);
+  if (r.error) return alert(r.error.message);
+  if (!r.data.session) return alert("Compte créé. Confirme ton email puis connecte-toi.");
+  ownerInit();
+}
+async function logout() { await sb.auth.signOut(); location.href = location.pathname; }
+
+function createView() {
+  app(`<div class="card"><h2>Crée ton salon</h2>
+  <input id="sn" placeholder="Nom du salon"><input id="sw" type="tel" placeholder="WhatsApp avec indicatif (ex : 22997000000)">
+  <div class="two"><input id="so" type="number" value="8" placeholder="Ouvre à"><input id="sc" type="number" value="19" placeholder="Ferme à"></div>
+  <p class="muted">Heures d’ouverture (ex : 8 et 19). Fermé le dimanche par défaut.</p>
+  <button class="p" onclick="createSalon()">Créer mon salon</button></div>`);
+}
+async function createSalon() {
+  const name = $("sn").value.trim(), wa = $("sw").value.replace(/\D/g, "");
+  if (!name || !wa) return alert("Nom et WhatsApp obligatoires.");
+  const sl = name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-" + Math.floor(Math.random() * 900 + 100);
+  const { error } = await sb.from("salons").insert({ name, slug: sl, whatsapp: wa, open_hour: +$("so").value, close_hour: +$("sc").value });
+  if (error) return alert(error.message);
+  ownerInit();
+}
+async function dash() {
+  const link = location.origin + location.pathname + "?s=" + salon.slug;
+  $("ttl").textContent = "💈 " + salon.name; setManifest(salon.name + " Pro");
+  const { data: sv } = await sb.from("services").select("*").eq("salon_id", salon.id).order("id");
+  const { data: bk } = await sb.from("bookings").select("*").eq("salon_id", salon.id).gte("day", today()).neq("status", "annulé").order("day").order("time");
+  const fin = [salon.trial_until, salon.paid_until].filter(Boolean).sort().pop();
+  let subHtml = "";
+  if (fin) {
+    const jours = Math.max(0, Math.ceil((new Date(fin + "T23:59:59") - new Date()) / 864e5));
+    const essai = !salon.paid_until || salon.paid_until < salon.trial_until;
+    const msg = encodeURIComponent(`Bonjour, j’ai payé l’abonnement de ${PRIX} FCFA pour le salon ${salon.name} (${salon.slug}).`);
+    const pay = `<p class="muted">Envoie <b>${PRIX} FCFA</b> par Mobile Money au <b>${MOMO}</b>, puis envoie la preuve sur WhatsApp. Ton salon est réactivé rapidement.</p><a class="p" href="https://wa.me/${MOMO}?text=${msg}">J’ai payé, envoyer la preuve</a>`;
+    if (jours === 0) subHtml = `<div class="card" style="border:2px solid #c0392b"><h2>⛔ Abonnement expiré</h2><p>Tes clients ne peuvent plus réserver.</p>${pay}</div>`;
+    else if (jours <= 7) subHtml = `<div class="card" style="border:2px solid #e67e22"><h2>⏳ Plus que ${jours} jour(s)</h2>${pay}</div>`;
+    else subHtml = `<div class="card"><h2>${essai ? "🎁 Essai gratuit" : "✅ Abonnement actif"}</h2><p class="muted">${jours} jours restants (jusqu’au ${fin})</p></div>`;
+  }
+  app(`${subHtml}<div class="card"><h2>🔗 Ton lien client</h2><p class="muted" style="word-break:break-all">${esc(link)}</p>
+  <a class="p" href="https://wa.me/?text=${encodeURIComponent("Réserve ton rendez-vous ici : " + link)}">Partager sur WhatsApp</a>
+  <button class="p" style="background:#efe6f8;color:#7b2cbf" onclick="navigator.clipboard.writeText('${link}');alert('Lien copié')">Copier le lien</button></div>
+  <div class="card"><h2>📅 Rendez-vous à venir</h2>${(bk||[]).map(b => `<div class="row"><div><b>${esc(b.client_name)}</b> <span class="tag ${b.status === "confirmé" ? "ok" : ""}">${esc(b.status)}</span><br>
+  <span class="muted">${esc(b.service_name)} · ${b.day} ${b.time}</span><br>
+  <a class="s" href="https://wa.me/${esc(b.client_phone.replace(/\D/g, ""))}">WhatsApp</a>
+  ${b.status !== "confirmé" ? `<button class="s" onclick="setSt(${b.id},'confirmé')">✔ Confirmer</button>` : ""}
+  <button class="s" onclick="setSt(${b.id},'annulé')">✖ Annuler</button></div></div>`).join("") || '<p class="muted">Aucun rendez-vous pour l’instant.</p>'}</div>
+  <div class="card"><h2>✂️ Mes services</h2>${(sv||[]).map(x => `<div class="row"><span>${esc(x.name)} — ${x.price} FCFA</span><button class="s" onclick="delSv(${x.id})">🗑</button></div>`).join("")}
+  <input id="vn" placeholder="Ex : Tresses"><input id="vp" type="number" placeholder="Prix en FCFA">
+  <button class="p" onclick="addSv()">Ajouter le service</button></div>`);
+}
+async function setSt(id, st) { await sb.from("bookings").update({ status: st }).eq("id", id); dash(); }
+async function addSv() {
+  const n = $("vn").value.trim(); if (!n) return;
+  await sb.from("services").insert({ salon_id: salon.id, name: n, price: +$("vp").value || 0 }); dash();
+}
+async function delSv(id) { if (confirm("Supprimer ce service ?")) { await sb.from("services").delete().eq("id", id); dash(); } }
+
+/* =============== INSTALLATION (PWA) =============== */
+let dip = null;
+const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+function setManifest(name) {
+  const dir = location.origin + location.pathname.replace(/[^/]*$/, "");
+  const m = { name, short_name: name.slice(0, 12), id: location.pathname + location.search, start_url: location.origin + location.pathname + location.search,
+    scope: dir, display: "standalone", background_color: "#f6f3fa", theme_color: "#7b2cbf",
+    icons: [{ src: dir + "icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" }, { src: dir + "icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" }] };
+  let l = document.querySelector('link[rel="manifest"]');
+  if (!l) { l = document.createElement("link"); l.rel = "manifest"; document.head.appendChild(l); }
+  l.href = URL.createObjectURL(new Blob([JSON.stringify(m)], { type: "application/manifest+json" }));
+}
+window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); dip = e; if (!standalone) $("inst").style.display = "block"; });
+window.addEventListener("appinstalled", () => { $("inst").style.display = "none"; });
+async function installApp() {
+  if (dip) { dip.prompt(); await dip.userChoice; dip = null; $("inst").style.display = "none"; }
+  else alert("Sur iPhone : appuie sur le bouton Partager, puis « Sur l’écran d’accueil ».");
+}
+if (isIOS && !standalone) $("inst").style.display = "block";
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+setManifest(slug ? "RDV Salon" : "Espace patron");
+
+slug ? publicView() : ownerInit();
+</script>
+</body>
+</html>
